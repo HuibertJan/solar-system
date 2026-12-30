@@ -97,8 +97,8 @@
 
    Integrator: symplectic leapfrog with two time scales. Forces inside one
    planet-and-moons system use short substeps (Phobos orbits in 8 hours), all
-   other forces use one longer step. The long step is subdivided automatically
-   during close encounters.
+   other forces use one longer step. Bodies in a close encounter get their own
+   finer steps; everything else keeps its regular step.
 --------------------------------------------------------------------------- */
 const AU = 149597870.7, DAY = 86400, DEG = Math.PI / 180;
 const KMS = AU / DAY;                          // AU/day -> km/s
@@ -290,33 +290,82 @@ class Simulation {
     return Math.hypot(r[0]+v[0]*t, r[1]+v[1]*t, r[2]+v[2]*t);
   }
 
+  // Longest safe step for a pair that may come close during the next h days.
+  safeStep(i, j, h) {
+    const d = Math.max(this.approach(i,j,h), this.bodies[i].radius + this.bodies[j].radius);
+    return 0.02*Math.sqrt(d*d*d/(this.gm[i]+this.gm[j]));
+  }
+
   step(h) {
-    if (this.near.length) {
-      const near = this.near;
-      for (let tries = 0; tries < 16; tries++) {
-        let need = h;
-        for (let k = 0; k < near.length; k += 2) {
-          const i = near[k], j = near[k+1];
-          const d = Math.max(this.approach(i,j,h), this.bodies[i].radius + this.bodies[j].radius);
-          need = Math.min(need, 0.02*Math.sqrt(d*d*d/(this.gm[i]+this.gm[j])));
-        }
-        if (need >= h*0.999) break;
-        h = Math.max(need, h/2);
-      }
-      for (let k = 0; k < near.length; k += 2) {
-        const i = near[k], j = near[k+1];
-        if (this.approach(i,j,h) < this.bodies[i].radius + this.bodies[j].radius) { this.merge(i,j); return 0; }
-      }
+    const { x, v, near } = this, tight = [];       // tight = pairs too close for the long step
+    for (let k = 0; k < near.length; k += 2) {
+      const i = near[k], j = near[k+1];
+      if (this.safeStep(i,j,h) < h) tight.push([i, j]);
+      else if (this.approach(i,j,h) < this.bodies[i].radius + this.bodies[j].radius) { this.merge(i,j); return 0; }
     }
-    this.kick(h/2);
-    const { x, v } = this;
-    for (const i of this.singles) for (let k = 3*i; k < 3*i+3; k++) x[k] += v[k]*h;
+    const clusters = tight.length ? this.clustersOf(tight) : [], busy = new Set(clusters.flatMap(c => c.ids));
+    this.pairForces(tight, this.a, -1); this.kick(h/2);
     let hit = null;
-    for (const g of this.groups) hit = this.advanceGroup(g, h) || hit;
-    this.slowForces(); this.kick(h/2);
+    for (const i of this.singles) if (!busy.has(i)) for (let k = 3*i; k < 3*i+3; k++) x[k] += v[k]*h;
+    for (const g of this.groups) if (!busy.has(g.ids[0])) hit = this.advanceGroup(g, h) || hit;
+    for (const c of clusters) hit = this.advanceCluster(c, h) || hit;
+    this.slowForces();
+    this.pairForces(tight, this.a, -1); this.kick(h/2); this.pairForces(tight, this.a, 1);
     this.jd += h;
     if (hit) this.merge(hit[0], hit[1]);
     return h;
+  }
+
+  // Adds s * (mutual attraction) of each listed pair to `out` (accelerations or velocities).
+  pairForces(pairs, out, s) {
+    const { x, gm } = this;
+    for (const [i, j] of pairs) {
+      const r = this.rel(j, i, x), r2 = dot(r, r), w = s/(r2*Math.sqrt(r2));
+      for (let k = 0; k < 3; k++) { out[3*i+k] += gm[j]*w*r[k]; out[3*j+k] -= gm[i]*w*r[k]; }
+    }
+  }
+
+  // Bodies linked by tight pairs, each with its own planet-and-moons system if it has one.
+  // Only these get the fine steps: changing the step of everything else would slowly
+  // disturb the orbits of moons that have nothing to do with the encounter.
+  clustersOf(tight) {
+    let list = [];
+    for (const pair of tight) {
+      const c = { ids: [], dt: Infinity, tight: [pair], pairs: [pair] };
+      for (const i of pair) {
+        const g = this.groups.find(g => g.ids.includes(i));
+        if (!g) { c.ids.push(i); continue; }
+        c.ids.push(...g.ids); c.dt = Math.min(c.dt, g.dt);
+        g.ids.forEach((a, p) => g.ids.slice(p+1).forEach(b => c.pairs.push([a, b])));
+      }
+      const joined = list.filter(o => o.ids.some(i => c.ids.includes(i)));
+      list = list.filter(o => !joined.includes(o));
+      for (const o of joined) { c.ids.push(...o.ids); c.tight.push(...o.tight); c.pairs.push(...o.pairs); c.dt = Math.min(c.dt, o.dt); }
+      const seen = new Set();
+      c.ids = [...new Set(c.ids)];
+      c.pairs = c.pairs.filter(([a, b]) => { const key = Math.min(a,b)*1000 + Math.max(a,b); return !seen.has(key) && seen.add(key); });
+      list.push(c);
+    }
+    return list;
+  }
+
+  advanceCluster({ ids, dt, tight, pairs }, h) {
+    const { x, v, state, bodies } = this;
+    let hit = null;
+    for (let left = h; left > 0; ) {
+      let d = Math.min(left, dt);
+      for (let tries = 0; tries < 24; tries++) {
+        const need = Math.min(...tight.map(([i, j]) => this.safeStep(i, j, d)));
+        if (need >= d*0.999) break;
+        d = Math.max(need, d/2);
+      }
+      if (!hit) hit = pairs.find(([i, j]) => state[i] === 1 && state[j] === 1 && this.approach(i,j,d) < bodies[i].radius + bodies[j].radius) || null;
+      this.pairForces(pairs, v, d/2);
+      for (const i of ids) for (let k = 3*i; k < 3*i+3; k++) x[k] += v[k]*d;
+      this.pairForces(pairs, v, d/2);
+      left = d === left ? 0 : left - d;
+    }
+    return hit;
   }
 
   kick(h) { const { v, a } = this; for (const i of this.active) { const k = 3*i; v[k]+=a[k]*h; v[k+1]+=a[k+1]*h; v[k+2]+=a[k+2]*h; } }
