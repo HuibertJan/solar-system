@@ -1,0 +1,767 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solar system: remove a world</title>
+<style>
+  :root {
+    --bg: #090b10; --panel: rgba(17, 20, 28, .96); --line: #2a303d; --text: #e9e6df;
+    --dim: #9aa1b0; --accent: #f2b84b; --bad: #ff7d66; --good: #7fd1a6; --hover: #1f2532;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
+    font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  canvas.drag { cursor: grabbing; }
+  button { font: inherit; color: inherit; background: none; border: 1px solid var(--line); border-radius: 6px;
+    padding: 6px 12px; cursor: pointer; }
+  button:hover:not(:disabled) { background: var(--hover); }
+  button:disabled { opacity: .4; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .panel { position: fixed; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  #list { left: 12px; top: 12px; bottom: 88px; width: 176px; overflow-y: auto; padding: 8px; scrollbar-width: thin; }
+  #list button { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; text-align: left; padding: 3px 8px; }
+  #list button.moon { padding-left: 26px; color: var(--dim); font-size: 13px; }
+  #list button.sel { background: var(--hover); color: var(--accent); }
+  #list button.gone { text-decoration: line-through; opacity: .45; }
+  #list i { flex: none; width: 9px; height: 9px; border-radius: 50%; }
+  #list .moon i { width: 6px; height: 6px; }
+  #list h2 { font-size: 12px; font-weight: 600; color: var(--dim); margin: 10px 8px 3px; }
+  #side { position: fixed; right: 12px; top: 12px; bottom: 88px; width: 312px; display: flex; flex-direction: column;
+    justify-content: space-between; gap: 10px; pointer-events: none; }
+  #side .panel { position: static; pointer-events: auto; overflow-y: auto; scrollbar-width: thin; }
+  #info { min-height: 0; padding: 16px; }
+  #limits { flex: none; max-height: 45%; padding: 10px 16px; font-size: 13px; }
+  #limits summary { cursor: pointer; font-weight: 600; }
+  #limits p { margin: 8px 0 0; color: var(--dim); }
+  #limits b { color: var(--text); font-weight: 600; }
+  #info h1 { font-size: 23px; line-height: 1.2; margin: 0; font-weight: 600; }
+  #info h3 { font-size: 14px; margin: 18px 0 4px; font-weight: 600; }
+  #info p { margin: 4px 0 0; color: var(--dim); }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin: 12px 0; }
+  dt { color: var(--dim); } dd { margin: 0; text-align: right; white-space: pre-line; font-variant-numeric: tabular-nums; }
+  .acts { display: flex; gap: 8px; margin-top: 12px; }
+  .acts .remove { flex: 1; background: var(--bad); border-color: var(--bad); color: #1d0804; font-weight: 600; }
+  .acts .remove:hover:not(:disabled) { background: #ff9582; }
+  .row { display: grid; grid-template-columns: 82px 1fr; gap: 8px; padding: 5px 0; border-top: 1px solid var(--line); }
+  .row span:last-child { font-variant-numeric: tabular-nums; min-height: 2.9em; white-space: pre-line; }
+  .esc { color: var(--bad); } .orb { color: var(--good); } .hit { color: var(--accent); }
+  #log { margin-top: 8px; color: var(--dim); font-size: 13px; }
+  #bar { left: 12px; right: 12px; bottom: 12px; min-height: 64px; padding: 10px 14px; display: flex; align-items: center; gap: 12px; }
+  #play { min-width: 76px; }
+  #speed { flex: 1; min-width: 80px; accent-color: var(--accent); }
+  #speedTxt { width: 124px; font-variant-numeric: tabular-nums; }
+  #date { width: 112px; text-align: right; font-variant-numeric: tabular-nums; }
+  #slow { display: block; color: var(--accent); font-size: 12px; line-height: 1.2; }
+  #slow:empty { display: none; }
+  #toggle { display: none; }
+  @media (max-width: 820px) {
+    #toggle { display: block; position: fixed; left: 12px; top: 12px; background: var(--panel); z-index: 2; }
+    #list { display: none; top: 54px; bottom: 45%; z-index: 2; } #list.open { display: block; }
+    #side { left: 12px; width: auto; top: auto; bottom: 152px; height: 40%; justify-content: flex-end; }
+    #info { padding: 12px; } #limits { max-height: 60%; padding: 8px 12px; }
+    #bar { flex-wrap: wrap; gap: 6px 8px; padding: 8px 10px; }
+    #bar button { padding: 5px 9px; } #speed { order: 5; flex-basis: 50%; } #speedTxt { order: 6; }
+    #date { flex: 1; white-space: nowrap; }
+  }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Solar system view. Use the object list to select objects."></canvas>
+<button id="toggle" aria-expanded="false">Objects</button>
+<nav id="list" class="panel" aria-label="Objects"></nav>
+<div id="side">
+  <section id="info" class="panel" aria-label="Selected object"></section>
+  <details id="limits" class="panel" open>
+    <summary>Limits of this simulation</summary>
+    <p><b>Starting positions:</b> planets and our Moon start close to where they really are today, and the asteroids approximately. The other moons have realistic orbits but made-up starting points, so it can't tell you what Io would do on a specific real date.</p>
+    <p><b>Simplified physics:</b> planets are treated as perfect spheres, and relativity is left out. That hardly matters here, but don't rely on the details centuries ahead.</p>
+  </details>
+</div>
+<div id="bar" class="panel">
+  <button id="play">Pause</button>
+  <input id="speed" type="range" min="0" max="1" step="0.001" aria-label="Simulation speed">
+  <div id="speedTxt"><span id="speedVal"></span><span id="slow"></span></div>
+  <div id="date"></div>
+  <button id="overview" title="Show all the planets">Overview</button>
+  <button id="undo" disabled title="Go back to the moment just before the last removal">Undo removal</button>
+  <button id="reset">Reset</button>
+</div>
+
+<script id="physics">
+/* ---------------------------------------------------------------------------
+   PHYSICS. Units: AU, days. gm = G * mass.
+   Every body attracts every other body (Newtonian point masses, 3D).
+
+   Integrator: symplectic leapfrog with two time scales. Forces inside one
+   planet-and-moons system use short substeps (Phobos orbits in 8 hours), all
+   other forces use one longer step. The long step is subdivided automatically
+   during close encounters.
+--------------------------------------------------------------------------- */
+const AU = 149597870.7, DAY = 86400, DEG = Math.PI / 180;
+const KMS = AU / DAY;                          // AU/day -> km/s
+const GMU = DAY * DAY / (AU * AU * AU);        // km^3/s^2 -> AU^3/day^2
+const J2000 = 2451545.0;
+
+// Planet elements at J2000 and change per century (JPL approximate elements,
+// 1800-2050): a, e, i, mean longitude, longitude of perihelion, node.
+const PLANETS = [
+  ['Mercury', 22031.87, 2439.7, '#b3a79a', [0.38709927,0.20563593,7.00497902,252.25032350,77.45779628,48.33076593], [0.00000037,0.00001906,-0.00594749,149472.67411175,0.16047689,-0.12534081]],
+  ['Venus', 324858.59, 6051.8, '#e8cf9a', [0.72333566,0.00677672,3.39467605,181.97909950,131.60246718,76.67984255], [0.00000390,-0.00004107,-0.00078890,58517.81538729,0.00268329,-0.27769418]],
+  ['Earth', 398600.44, 6371, '#5b9bea', [1.00000261,0.01671123,-0.00001531,100.46457166,102.93768193,0], [0.00000562,-0.00004392,-0.01294668,35999.37244981,0.32327364,0]],
+  ['Mars', 42828.37, 3389.5, '#d9694a', [1.52371034,0.09339410,1.84969142,-4.55343205,-23.94362959,49.55953891], [0.00001847,0.00007882,-0.00813131,19140.30268499,0.44441088,-0.29257343]],
+  ['Jupiter', 126686534, 69911, '#d8a977', [5.20288700,0.04838624,1.30439695,34.39644051,14.72847983,100.47390909], [-0.00011607,-0.00013253,-0.00183714,3034.74612775,0.21252668,0.20469106]],
+  ['Saturn', 37931208, 58232, '#e6cf94', [9.53667594,0.05386179,2.48599187,49.95424423,92.59887831,113.66242448], [-0.00125060,-0.00050991,0.00193609,1222.49362201,-0.41897216,-0.28867794]],
+  ['Uranus', 5793951, 25362, '#9fdfe2', [19.18916464,0.04725744,0.77263783,313.23810451,170.95427630,74.01692503], [-0.00196176,-0.00004397,-0.00242939,428.48202785,0.40805281,0.04240589]],
+  ['Neptune', 6835100, 24622, '#5f7ff0', [30.06992276,0.00859048,1.77004347,-55.12002969,44.96476227,131.78422574], [0.00026291,0.00005105,0.00035372,218.45945325,-0.32241464,-0.00508664]],
+  ['Pluto', 869.6, 1188.3, '#cdb195', [39.48211675,0.24882730,17.14001206,238.92903833,224.06891629,110.30393684], [-0.00031596,0.00005170,0.00004818,145.20780515,-0.04062942,-0.01183482]],
+];
+// Direction (right ascension, declination) of the axis the moons circle.
+const POLES = { Mars:[317.68,52.89], Jupiter:[268.06,64.50], Saturn:[40.59,83.54],
+  Uranus:[77.31,15.18], Neptune:[299.36,43.46], Pluto:[132.99,-6.16] };
+// name, planet, gm, radius km, period days, e, inclination to equator, start angle
+const MOONS = [
+  ['Moon','Earth',4902.8,1737.4,27.321662,0.0549,5.145,0],
+  ['Phobos','Mars',0.00071,11.3,0.31891,0.0151,1.08,40],
+  ['Deimos','Mars',0.000096,6.2,1.26244,0.0003,1.79,200],
+  ['Io','Jupiter',5959.9,1821.6,1.769138,0.0041,0.04,180],
+  ['Europa','Jupiter',3202.7,1560.8,3.551181,0.009,0.47,0],
+  ['Ganymede','Jupiter',9887.8,2634.1,7.154553,0.0013,0.2,0],
+  ['Callisto','Jupiter',7179.3,2410.3,16.689017,0.0074,0.2,110],
+  ['Mimas','Saturn',2.503,198.2,0.942422,0.0196,1.57,20],
+  ['Enceladus','Saturn',7.211,252.1,1.370218,0.0047,0.01,140],
+  ['Tethys','Saturn',41.21,531.1,1.887802,0.0001,1.12,260],
+  ['Dione','Saturn',73.11,561.4,2.736915,0.0022,0.02,70],
+  ['Rhea','Saturn',153.94,763.8,4.518212,0.0013,0.35,310],
+  ['Titan','Saturn',8978.14,2574.7,15.945,0.0288,0.35,180],
+  ['Iapetus','Saturn',120.51,734.5,79.3215,0.0286,15.47,30],
+  ['Miranda','Uranus',4.3,235.8,1.413479,0.0013,4.34,10],
+  ['Ariel','Uranus',83.5,578.9,2.520379,0.0012,0.04,100],
+  ['Umbriel','Uranus',85.1,584.7,4.144177,0.0039,0.13,220],
+  ['Titania','Uranus',226.9,788.4,8.705872,0.0011,0.08,330],
+  ['Oberon','Uranus',205.3,761.4,13.463239,0.0014,0.07,160],
+  ['Proteus','Neptune',2.58,210,1.122315,0.0005,0.08,60],
+  ['Triton','Neptune',1428.5,1353.4,5.876854,0.00002,156.87,240],
+  ['Nereid','Neptune',1.5,170,360.13,0.7507,7.1,300],
+  ['Charon','Pluto',105.9,606,6.38723,0.0002,0.08,90],
+];
+// name, gm, radius km, a, e, i, node, arg. of perihelion, mean anomaly at 2019-04-27
+const ASTEROIDS = [
+  ['Ceres',62.63,469.7,2.769165,0.0760,10.594,80.306,73.598,77.372],
+  ['Vesta',17.29,262.7,2.361418,0.0887,7.142,103.811,150.728,95.862],
+  ['Pallas',13.6,256,2.772466,0.2305,34.837,173.080,310.049,59.699],
+  ['Hygiea',5.6,217,3.1415,0.1125,3.832,283.202,312.316,152.185],
+  ['Hektor',0.53,113,null,0.0238,18.17,342.8,185.2,null],   // Trojan: 60 deg ahead of Jupiter
+];
+
+const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+const len = a => Math.hypot(a[0], a[1], a[2]);
+const unit = a => { const l = len(a) || 1; return [a[0]/l, a[1]/l, a[2]/l]; };
+
+function stateFromElements(gm, a, e, i, node, peri, M) {       // angles in degrees
+  M = ((M % 360) + 360) % 360 * DEG; i *= DEG; node *= DEG; peri *= DEG;
+  let E = e > 0.6 ? Math.PI : M;
+  for (let k = 0; k < 50; k++) E -= (E - e*Math.sin(E) - M) / (1 - e*Math.cos(E));
+  const n = Math.sqrt(gm / a**3), s = Math.sqrt(1 - e*e), c = 1 - e*Math.cos(E);
+  const x = a*(Math.cos(E)-e), y = a*s*Math.sin(E), vx = -a*n*Math.sin(E)/c, vy = a*n*s*Math.cos(E)/c;
+  const cO=Math.cos(node), sO=Math.sin(node), cw=Math.cos(peri), sw=Math.sin(peri), ci=Math.cos(i), si=Math.sin(i);
+  const P = [cO*cw-sO*sw*ci, sO*cw+cO*sw*ci, sw*si], Q = [-cO*sw-sO*cw*ci, -sO*sw+cO*cw*ci, cw*si];
+  return { r: P.map((p,k) => p*x + Q[k]*y), v: P.map((p,k) => p*vx + Q[k]*vy) };
+}
+
+// Shape of the two-body orbit through position r with velocity v.
+function orbitOf(gm, r, v) {
+  const R = len(r), v2 = dot(v, v), energy = v2/2 - gm/R, h = cross(r, v), vh = cross(v, h);
+  const ev = [vh[0]/gm - r[0]/R, vh[1]/gm - r[1]/R, vh[2]/gm - r[2]/R], e = len(ev);
+  const p = dot(h, h)/gm, P = e > 1e-9 ? unit(ev) : unit(r), Q = cross(unit(h), P);
+  const a = Math.abs(gm / (2*energy)), bound = energy < 0;
+  return { bound, a, e, P, Q, q: p/(1+e), far: bound ? a*(1+e) : Infinity,
+    period: bound ? 2*Math.PI*Math.sqrt(a**3/gm) : Infinity,
+    vInf: bound ? 0 : Math.sqrt(2*energy) * KMS };
+}
+
+class Simulation {
+  constructor(jd) {
+    this.jd = jd; this.bodies = []; this.events = []; this.maxStep = 0.5;
+    const start = [];
+    const add = (name, kind, parent, gm, radius, color, s) => {
+      this.bodies.push({ name, kind, parent, radius: radius/AU, color, id: this.bodies.length });
+      start.push({ gm: gm*GMU, ...s }); return this.bodies.length - 1;
+    };
+    const SUN = 132712440018, sunGm = SUN*GMU, T = (jd - J2000)/36525;
+    add('Sun', 'star', -1, SUN, 695700, '#ffcf5c', { r:[0,0,0], v:[0,0,0] });
+    let jupiterL = 0, jupiterA = 5.2;
+    for (const [name, gm, radius, color, el, rate] of PLANETS) {
+      const [a,e,i,L,w,O] = el.map((x,k) => x + rate[k]*T);
+      if (name === 'Jupiter') { jupiterL = L; jupiterA = a; }
+      const moons = MOONS.filter(m => m[1] === name);
+      const total = gm + moons.reduce((s,m) => s + m[2], 0);
+      const c = stateFromElements(sunGm + total*GMU, a, e, i, O, w-O, L-w);
+      const planet = add(name, name === 'Pluto' ? 'dwarf planet' : 'planet', 0, gm, radius, color, { r:[...c.r], v:[...c.v] });
+      // Basis of the planet's equator in ecliptic coordinates.
+      let Z = [0,0,1], X = [1,0,0];
+      if (POLES[name]) {
+        const [ra, de] = POLES[name].map(d => d*DEG), ob = 23.43928*DEG;
+        const q = [Math.cos(de)*Math.cos(ra), Math.cos(de)*Math.sin(ra), Math.sin(de)];
+        Z = [q[0], q[1]*Math.cos(ob)+q[2]*Math.sin(ob), -q[1]*Math.sin(ob)+q[2]*Math.cos(ob)];
+        X = unit(cross([0,0,1], Z));
+      }
+      const Y = cross(Z, X); this.bodies[planet].pole = Z;
+      const sr = [0,0,0], sv = [0,0,0];
+      for (const [mn,,mg,mr,period,me,mi,angle] of moons) {
+        const mu = (gm + mg)*GMU, ma = Math.cbrt(mu*(period/(2*Math.PI))**2);
+        let s;
+        if (mn === 'Moon') {           // real mean position of our Moon for this date
+          const d = jd - J2000, ML = 218.316+13.176396*d, MM = 134.963+13.064993*d, F = 93.272+13.229350*d;
+          s = stateFromElements(mu, ma, me, mi, ML-F, F-MM, MM);
+        } else s = stateFromElements(mu, ma, me, mi, 0, 0, angle);
+        const rot = u => X.map((_,k) => X[k]*u[0] + Y[k]*u[1] + Z[k]*u[2]);
+        const r = rot(s.r), v = rot(s.v);
+        for (let k = 0; k < 3; k++) { sr[k] += r[k]*mg/total; sv[k] += v[k]*mg/total; }
+        add(mn, 'moon', planet, mg, mr, '#c3c6cc', { r: r.map((q,k)=>q+c.r[k]), v: v.map((q,k)=>q+c.v[k]) });
+      }
+      for (let j = planet; j < start.length; j++) for (let k = 0; k < 3; k++) { start[j].r[k] -= sr[k]; start[j].v[k] -= sv[k]; }
+    }
+    for (const [name, gm, radius, a0, e, i, O, w, M0] of ASTEROIDS) {
+      const a = a0 ?? jupiterA;
+      const M = M0 === null ? jupiterL + 60 - O - w : M0 + 360/(365.25636*a**1.5)*(jd - 2458600.5);
+      add(name, name === 'Ceres' ? 'dwarf planet' : 'asteroid', 0, gm, radius, '#a99f8e', stateFromElements(sunGm, a, e, i, O, w, M));
+    }
+    const n = this.n = start.length;
+    this.x = new Float64Array(3*n); this.v = new Float64Array(3*n); this.a = new Float64Array(3*n);
+    this.gm = new Float64Array(n); this.group = new Int16Array(n);
+    this.state = new Uint8Array(n).fill(1);          // 1 = real, 2 = removed (massless ghost), 0 = absorbed
+    let M = 0; const p = [0,0,0], pv = [0,0,0];
+    start.forEach(s => { M += s.gm; for (let k=0;k<3;k++) { p[k]+=s.gm*s.r[k]; pv[k]+=s.gm*s.v[k]; } });
+    start.forEach((s,i) => { this.gm[i] = s.gm; for (let k=0;k<3;k++) { this.x[3*i+k]=s.r[k]-p[k]/M; this.v[3*i+k]=s.v[k]-pv[k]/M; } });
+    this.bodies.forEach((b,i) => {                   // group = planet index, -1 = on its own
+      this.group[i] = b.kind === 'moon' ? b.parent : this.bodies.some(m => m.parent === i && m.kind === 'moon') ? i : -1;
+    });
+    this.rebuild();
+  }
+
+  rel(i, j, arr) { return [arr[3*i]-arr[3*j], arr[3*i+1]-arr[3*j+1], arr[3*i+2]-arr[3*j+2]]; }
+  orbit(i, j) { return orbitOf(this.gm[i] + this.gm[j], this.rel(i,j,this.x), this.rel(i,j,this.v)); }
+  children(i) { return this.bodies.filter(b => b.parent === i && this.state[b.id] === 1).map(b => b.id); }
+
+  rebuild() {
+    this.active = []; this.singles = []; const map = new Map();
+    for (let i = 0; i < this.n; i++) if (this.state[i]) {
+      this.active.push(i);
+      const g = this.group[i];
+      if (g < 0) this.singles.push(i); else { if (!map.has(g)) map.set(g, []); map.get(g).push(i); }
+    }
+    this.groups = [...map].map(([g, ids]) => {
+      let P = 40;
+      for (const i of ids) if (i !== g && this.state[i] === 1) { const o = this.orbit(i, g); if (o.bound) P = Math.min(P, o.period); }
+      return { ids, dt: P/40 };
+    });
+    this.slowForces();
+  }
+
+  // Attraction between bodies of different groups. Also lists pairs near enough to need care.
+  slowForces() {
+    const { x, a, gm, group, active, state } = this, n = active.length;
+    a.fill(0); const near = this.near = [];
+    for (let p = 0; p < n; p++) {
+      const i = active[p], i3 = 3*i, gi = group[i], mi = gm[i], xi = x[i3], yi = x[i3+1], zi = x[i3+2];
+      let ax = 0, ay = 0, az = 0;
+      const limit = i === 0 ? 0.09 : 0.0016;
+      for (let q = p+1; q < n; q++) {
+        const j = active[q];
+        if (gi >= 0 && gi === group[j]) continue;
+        const j3 = 3*j, dx = x[j3]-xi, dy = x[j3+1]-yi, dz = x[j3+2]-zi, r2 = dx*dx+dy*dy+dz*dz;
+        const w = 1/(r2*Math.sqrt(r2)), fj = gm[j]*w, fi = mi*w;
+        ax += fj*dx; ay += fj*dy; az += fj*dz;
+        a[j3] -= fi*dx; a[j3+1] -= fi*dy; a[j3+2] -= fi*dz;
+        if (r2 < limit && state[i] === 1 && state[j] === 1) near.push(i, j);
+      }
+      a[i3] += ax; a[i3+1] += ay; a[i3+2] += az;
+    }
+  }
+
+  // Closest straight-line approach of a pair during the next h days.
+  approach(i, j, h) {
+    const r = this.rel(i,j,this.x), v = this.rel(i,j,this.v);
+    const t = Math.max(0, Math.min(h, -dot(r,v)/(dot(v,v) || 1)));
+    return Math.hypot(r[0]+v[0]*t, r[1]+v[1]*t, r[2]+v[2]*t);
+  }
+
+  step(h) {
+    if (this.near.length) {
+      const near = this.near;
+      for (let tries = 0; tries < 16; tries++) {
+        let need = h;
+        for (let k = 0; k < near.length; k += 2) {
+          const i = near[k], j = near[k+1];
+          const d = Math.max(this.approach(i,j,h), this.bodies[i].radius + this.bodies[j].radius);
+          need = Math.min(need, 0.02*Math.sqrt(d*d*d/(this.gm[i]+this.gm[j])));
+        }
+        if (need >= h*0.999) break;
+        h = Math.max(need, h/2);
+      }
+      for (let k = 0; k < near.length; k += 2) {
+        const i = near[k], j = near[k+1];
+        if (this.approach(i,j,h) < this.bodies[i].radius + this.bodies[j].radius) { this.merge(i,j); return 0; }
+      }
+    }
+    this.kick(h/2);
+    const { x, v } = this;
+    for (const i of this.singles) for (let k = 3*i; k < 3*i+3; k++) x[k] += v[k]*h;
+    let hit = null;
+    for (const g of this.groups) hit = this.advanceGroup(g, h) || hit;
+    this.slowForces(); this.kick(h/2);
+    this.jd += h;
+    if (hit) this.merge(hit[0], hit[1]);
+    return h;
+  }
+
+  kick(h) { const { v, a } = this; for (const i of this.active) { const k = 3*i; v[k]+=a[k]*h; v[k+1]+=a[k+1]*h; v[k+2]+=a[k+2]*h; } }
+
+  advanceGroup({ ids, dt }, h) {
+    const { x, v, gm, state, bodies } = this, n = ids.length, steps = Math.ceil(h/dt), d = h/steps;
+    let hit = null;
+    const pull = s => {
+      for (let p = 0; p < n; p++) for (let q = p+1; q < n; q++) {
+        const i = ids[p], j = ids[q], i3 = 3*i, j3 = 3*j;
+        const dx = x[j3]-x[i3], dy = x[j3+1]-x[i3+1], dz = x[j3+2]-x[i3+2], r2 = dx*dx+dy*dy+dz*dz;
+        const w = s/(r2*Math.sqrt(r2)), fj = gm[j]*w, fi = gm[i]*w;
+        v[i3]+=fj*dx; v[i3+1]+=fj*dy; v[i3+2]+=fj*dz; v[j3]-=fi*dx; v[j3+1]-=fi*dy; v[j3+2]-=fi*dz;
+        const R = bodies[i].radius + bodies[j].radius;
+        if (r2 < R*R && state[i] === 1 && state[j] === 1) hit = [i, j];
+      }
+    };
+    pull(d/2);
+    for (let s = 1; s <= steps; s++) {
+      for (let p = 0; p < n; p++) { const k = 3*ids[p]; x[k]+=v[k]*d; x[k+1]+=v[k+1]*d; x[k+2]+=v[k+2]*d; }
+      pull(s < steps ? d : d/2);
+    }
+    return hit;
+  }
+
+  // Everything that belonged to body i now moves on its own.
+  release(i) { if (this.group[i] === i) for (let j = 0; j < this.n; j++) if (this.group[j] === i) this.group[j] = -1; }
+
+  merge(i, j) {
+    if (this.gm[j] > this.gm[i]) [i, j] = [j, i];
+    const M = this.gm[i] + this.gm[j];
+    for (let k = 0; k < 3; k++) for (const arr of [this.x, this.v])
+      arr[3*i+k] = (arr[3*i+k]*this.gm[i] + arr[3*j+k]*this.gm[j]) / M;
+    this.gm[i] = M; this.gm[j] = 0; this.state[j] = 0; this.release(j);
+    this.events.push({ jd: this.jd, type: 'hit', body: j, into: i });
+    this.rebuild();
+  }
+
+  // The body loses its mass at once. A massless ghost stays to mark where it would have been.
+  remove(i) { this.gm[i] = 0; this.state[i] = 2; this.release(i); this.rebuild(); }
+
+  save() { return { jd: this.jd, x: this.x.slice(), v: this.v.slice(), gm: this.gm.slice(), group: this.group.slice(), state: this.state.slice() }; }
+  load(s) { this.jd = s.jd; for (const k of ['x','v','gm','group','state']) this[k].set(s[k]); this.events = []; this.rebuild(); }
+
+  energy() {
+    let E = 0;
+    for (const i of this.active) { const v = [this.v[3*i],this.v[3*i+1],this.v[3*i+2]]; E += this.gm[i]*dot(v,v)/2;
+      for (const j of this.active) if (j > i) E -= this.gm[i]*this.gm[j]/len(this.rel(i,j,this.x)); }
+    return E;
+  }
+
+  // What is body i doing now? With `without`, answer as if that body had just been removed.
+  fate(i, without = -1) {
+    if (this.state[i] === 0) return { type: 'hit', text: 'Destroyed in a collision' };
+    if (this.state[i] === 2) return { type: 'gone', text: 'Removed' };
+    const mass = j => j === without || this.state[j] !== 1 ? 0 : this.gm[j];
+    for (const b of this.bodies) {
+      const j = b.id;
+      if (b.parent !== 0 || j === i || mass(j) <= this.gm[i]) continue;
+      const r = this.rel(i,j,this.x), d = len(r);
+      const hill = mass(0) ? len(this.rel(j,0,this.x))*Math.cbrt(mass(j)/(3*mass(0))) : Infinity;
+      if (d < hill && dot(this.rel(i,j,this.v), this.rel(i,j,this.v))/2 < mass(j)/d) return { type: 'orb', host: j, text: 'Orbits ' + b.name };
+    }
+    if (!mass(0)) return { type: 'esc', text: `Drifts away\nat ${(len(this.rel(i,0,this.v))*KMS).toFixed(1)} km/s` };
+    const o = this.orbit(i, 0), f = x => x < 10 ? x.toFixed(2) : x.toFixed(0);
+    if (o.q < this.bodies[0].radius && (o.bound || dot(this.rel(i,0,this.x), this.rel(i,0,this.v)) < 0)) return { type: 'hit', text: 'Falls into the Sun', o };
+    if (!o.bound) return { type: 'esc', text: `Leaves the solar system\nat ${o.vInf.toFixed(1)} km/s in the end`, o };
+    return { type: 'orb', host: 0, text: `Orbits the Sun\n${f(o.q)} to ${f(o.far)} AU`, o };
+  }
+}
+</script>
+
+<script>
+/* ------------------------------ PAGE ------------------------------------ */
+const $ = id => document.getElementById(id), canvas = $('c'), ctx = canvas.getContext('2d');
+const today = () => Date.now()/86400000 + 2440587.5;
+let sim, selected, playing = true, speed, undoStack, tracked, trails, log, aftermath, behind = 0, debt = 0;
+const cam = { yaw: -0.5, pitch: 0.95, R: 7, focus: 0, off: [0,0,0], settle: true, center: [0,0,0], targetR: null };
+let W = 0, H = 0, dpr = 1;
+
+const S_MIN = 0.02, S_MAX = 50*365.25;
+const fmt = (x, d = 1) => x.toLocaleString('en', { maximumFractionDigits: d });
+function speedText(s) {
+  if (s < 1) return fmt(s*24, 1) + ' hours/s';
+  if (s < 60) return fmt(s, s < 10 ? 1 : 0) + ' days/s';
+  if (s < 365.25) return fmt(s/30.44, 1) + ' months/s';
+  return fmt(s/365.25, 1) + ' years/s';
+}
+function setSpeed(s) {
+  speed = Math.max(S_MIN, Math.min(S_MAX, s));
+  $('speed').value = Math.log(speed/S_MIN)/Math.log(S_MAX/S_MIN);
+  $('speedVal').textContent = speedText(speed); $('speed').setAttribute('aria-valuetext', speedText(speed));
+}
+function setPlaying(p) { playing = p; $('play').textContent = p ? 'Pause' : 'Play'; }
+const dateOf = jd => new Date((jd - 2440587.5)*86400000).toLocaleDateString('en-GB', { day:'numeric', month:'short', year:'numeric' });
+const helio = i => sim.rel(i, 0, sim.x);
+
+function reset() {
+  sim = new Simulation(today()); undoStack = []; tracked = []; trails = new Map(); log = []; aftermath = null;
+  $('undo').disabled = true; debt = 0; setSpeed(4); setPlaying(true);
+  cam.R = 7; cam.targetR = null; follow(0); buildList(); select(sim.bodies.find(b => b.name === 'Jupiter').id);
+}
+
+/* ---- removing and undoing ---- */
+function removeBody(i) {
+  if (sim.state[i] !== 1) return;
+  undoStack.push({ s: sim.save(), tracked: [...tracked], log: [...log],
+    trails: new Map([...trails].map(([k,t]) => [k, t.slice()])) });
+  $('undo').disabled = false;
+  const kids = sim.children(i), dist = i === 0 ? 5 : len(helio(i));
+  const reach = kids.length ? Math.max(...kids.map(k => len(sim.rel(k,i,sim.x)))) : 0;
+  const slowest = kids.length ? Math.max(...kids.map(k => { const o = sim.orbit(k,i); return o.bound ? o.period : 0; })) : 0;
+  const yearLen = i === 0 ? 4332 : Math.min(sim.orbit(i,0).period || 4332, 60000);
+  const from = helio(i);
+  sim.remove(i);
+  log.unshift({ jd: sim.jd, text: sim.bodies[i].name + ' removed' });
+  tracked = [...kids, ...tracked.filter(k => !kids.includes(k))];
+  for (const k of kids) trails.set(k, [helio(k)]);
+  if (kids.length) {
+    // Follow the released bodies: start close and slow, then widen the view and speed up.
+    aftermath = { kids, from, dist, min: reach*1.5, cap: i === 0 ? 90 : dist*3.2, topSpeed: yearLen/7, ramp: true };
+    if (i === 0) { setSpeed(20); aftermath.min = Math.max(cam.R, 8); }
+    else { setSpeed(Math.max(0.05, Math.min(slowest, 60)/14)); aftermath.min = Math.max(aftermath.min, 0.0005); }
+    const c = cam.center, s = [sim.x[0], sim.x[1], sim.x[2]];
+    cam.focus = 0; cam.off = c.map((q,k) => q - s[k]); cam.targetR = null; setPlaying(true);
+  }
+  buildList(); select(i);
+}
+function undo() {
+  const u = undoStack.pop(); if (!u) return;
+  sim.load(u.s); tracked = u.tracked; trails = u.trails; log = u.log; aftermath = null; debt = 0;
+  $('undo').disabled = !undoStack.length; setPlaying(false);
+  buildList(); if (selected >= 0) { select(selected); zoomTo(selected); setSpeed(sim.bodies[selected].kind === 'star' ? 20 : 1); }
+}
+
+/* ---- camera ---- */
+function follow(i) {
+  const c = cam.center; aftermath = null; cam.focus = i; cam.settle = true;
+  cam.off = c.map((q,k) => q - sim.x[3*i+k]);
+}
+function zoomTo(i) {
+  const b = sim.bodies[i]; follow(i);
+  const kids = sim.state[i] === 1 ? sim.children(i).filter(k => sim.bodies[k].name !== 'Nereid') : [];
+  if (i === 0) cam.targetR = 7;
+  else if (kids.length) cam.targetR = Math.max(...kids.map(k => { const o = sim.orbit(k,i); return o.bound ? o.far : 0; }), b.radius*8)*1.25;
+  else if (b.kind === 'moon' && sim.fate(i).host === b.parent) cam.targetR = b.radius*30;
+  else if (b.kind === 'moon') cam.targetR = 1; else cam.targetR = 0.02;
+}
+function freeCamera() { if (aftermath) { aftermath = null; cam.focus = 0; } cam.settle = false; }
+function updateCamera(dt) {
+  const ease = 1 - Math.exp(-dt*4);
+  if (aftermath) {
+    const A = aftermath, d = Math.max(0, ...A.kids.filter(k => sim.state[k] === 1).map(k => {
+      const h = helio(k); return Math.hypot(h[0]-A.from[0], h[1]-A.from[1], h[2]-A.from[2]); }));
+    const want = Math.min(A.cap, Math.max(A.min, d*1.35));
+    cam.R *= Math.pow(want/cam.R, 1 - Math.exp(-dt*3));
+    let w = Math.min(1, Math.max(0, (cam.R/A.dist - 0.25)/1.1)); w = w*w*(3-2*w);
+    for (let k = 0; k < 3; k++) cam.off[k] += (A.from[k]*(1-w) - cam.off[k])*(1 - Math.exp(-dt*6));
+    if (A.ramp && playing) { if (speed < A.topSpeed) setSpeed(Math.min(A.topSpeed, speed*Math.pow(1.75, dt))); else A.ramp = false; }
+  } else {
+    if (cam.settle) for (let k = 0; k < 3; k++) cam.off[k] *= 1 - ease;
+    if (cam.targetR) { cam.R *= Math.pow(Math.max(cam.targetR, len(cam.off)*(cam.settle ? 1.5 : 0))/cam.R, ease); if (Math.abs(cam.R/cam.targetR - 1) < 0.005) cam.targetR = null; }
+  }
+  for (let k = 0; k < 3; k++) cam.center[k] = sim.x[3*cam.focus+k] + cam.off[k];
+}
+
+/* ---- drawing ---- */
+let cy, sy, cp, sp, scale, midX, midY;
+function setupView() {
+  cy = Math.cos(cam.yaw); sy = Math.sin(cam.yaw); cp = Math.cos(cam.pitch); sp = Math.sin(cam.pitch);
+  const wide = W > 820; midX = wide ? 188 + (W-188-324)/2 : W/2; midY = wide ? (H-76)/2 : H*0.28;
+  scale = Math.min(wide ? (W-188-324)/2 : W/2, midY) / cam.R;
+}
+const turn = (x, y, z) => { const a = x*cy - y*sy, b = x*sy + y*cy; return [a, -(b*sp + z*cp), z*sp - b*cp]; }; // x, screen y, depth
+function project(x, y, z) {
+  const t = turn(x-cam.center[0], y-cam.center[1], z-cam.center[2]);
+  return [midX + t[0]*scale, midY + t[1]*scale, t[2]];
+}
+const stars = Array.from({ length: 420 }, () => {
+  const z = Math.random()*2-1, a = Math.random()*6.283, s = Math.sqrt(1-z*z);
+  return [s*Math.cos(a), s*Math.sin(a), z, 0.15 + Math.random()**3*0.6];
+});
+
+function drawOrbit(i, j, color, width, onlyAhead) {
+  const o = sim.orbit(i, j), c = [sim.x[3*j], sim.x[3*j+1], sim.x[3*j+2]], r = sim.rel(i,j,sim.x);
+  if (!isFinite(o.a) || !isFinite(o.e)) return;
+  const u = dot(r, o.P), w = dot(r, o.Q), pts = [];
+  const at = (X, Y) => pts.push(project(c[0]+o.P[0]*X+o.Q[0]*Y, c[1]+o.P[1]*X+o.Q[1]*Y, c[2]+o.P[2]*X+o.Q[2]*Y));
+  if (o.bound) {
+    if (o.a*scale < 5) return;
+    const b = o.a*Math.sqrt(Math.max(0, 1-o.e*o.e)), E0 = Math.atan2(w/(b || 1e-12), u/o.a + o.e), n = 160;
+    for (let k = 0; k <= n; k++) {          // points are densest near the body itself
+      const s = k/n*2-1, E = E0 + Math.PI*(1 + (s < 0 ? -1 : 1)*(1 - Math.pow(1-Math.abs(s), 1.6))) ;
+      at(o.a*(Math.cos(E)-o.e), b*Math.sin(E));
+    }
+  } else {
+    if (!onlyAhead) return;
+    const b = o.a*Math.sqrt(Math.max(0, o.e*o.e-1)), F0 = Math.asinh(w/(b || 1e-12)), F1 = Math.acosh(Math.max(1, (200/o.a+1)/o.e));
+    for (let k = 0; k <= 160; k++) { const F = F0 + (F1-F0)*(k/160)**1.6; if (F1 > F0) at(o.a*(o.e-Math.cosh(F)), b*Math.sinh(F)); }
+  }
+  ctx.strokeStyle = color; ctx.lineWidth = width;
+  if (onlyAhead) { ctx.setLineDash([3, 6]); ctx.globalAlpha = 0.55; polyline(pts, 0, pts.length); ctx.setLineDash([]); }
+  else for (let q = 0; q < 8; q++) {        // brighter just behind the body
+    ctx.globalAlpha = 0.14 + 0.5*(q/7)**2; polyline(pts, q*20, q*20+21);
+  }
+  ctx.globalAlpha = 1;
+}
+function polyline(pts, a, b) {
+  ctx.beginPath();
+  for (let k = a; k < b && k < pts.length; k++) k === a ? ctx.moveTo(pts[k][0], pts[k][1]) : ctx.lineTo(pts[k][0], pts[k][1]);
+  ctx.stroke();
+}
+const MINPX = { star: 7, planet: 3.6, 'dwarf planet': 2.4, asteroid: 1.8, moon: 1.8 };
+const GIANT = { Jupiter: 5.5, Saturn: 5, Uranus: 4.4, Neptune: 4.4 };
+const TRAIL = ['#ff9d5c', '#6fc3ff', '#d59bff', '#8fe39b', '#ffd95e', '#ff8fb0', '#7fe3dc', '#c9cf7a'];
+const colorOf = i => { const t = tracked.indexOf(i); return t >= 0 && sim.bodies[i].kind === 'moon' ? TRAIL[t % TRAIL.length] : sim.bodies[i].color; };
+
+function drawRings(p, r, pole, front) {
+  const view = [-sy*cp, -cy*cp, sp], u = unit(cross(pole, view)), w = cross(pole, u), U = turn(...u), V = turn(...w);
+  const side = (V[2] > 0) === front ? 1 : -1;      // which half of the ring is nearer to us
+  const arc = (R, back) => { for (let k = 0; k <= 48; k++) {
+    const a = (back ? 48-k : k)/48*Math.PI, c = Math.cos(a)*R*r, q = Math.sin(a)*R*r*side;
+    ctx.lineTo(p[0]+U[0]*c+V[0]*q, p[1]+U[1]*c+V[1]*q); } };
+  ctx.fillStyle = '#d9c391';
+  for (const [inner, outer, alpha] of [[1.24, 1.52, .3], [1.53, 1.95, .75], [2.03, 2.27, .5]]) {
+    ctx.globalAlpha = alpha; ctx.beginPath(); arc(inner, false); arc(outer, true); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+let screen = [];
+function draw() {
+  setupView();
+  ctx.setTransform(dpr,0,0,dpr,0,0); ctx.fillStyle = '#090b10'; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle = '#dfe4f2'; const far = Math.hypot(W,H)*0.6;
+  for (const s of stars) { const t = turn(s[0],s[1],s[2]); if (t[2] < 0) { ctx.globalAlpha = s[3]; ctx.fillRect(W/2+t[0]*far, H/2+t[1]*far, 1.3, 1.3); } }
+  ctx.globalAlpha = 1;
+
+  // orbits
+  for (const b of sim.bodies) {
+    const i = b.id; if (i === 0 || sim.state[i] !== 1) continue;
+    const on = i === selected;
+    if (trails.has(i)) {
+      const t = trails.get(i), pts = t.map(q => project(q[0]+sim.x[0], q[1]+sim.x[1], q[2]+sim.x[2]));
+      pts.push(project(sim.x[3*i], sim.x[3*i+1], sim.x[3*i+2]));
+      ctx.strokeStyle = colorOf(i); ctx.lineWidth = on ? 2.2 : 1.4; ctx.globalAlpha = 0.8; polyline(pts, 0, pts.length); ctx.globalAlpha = 1;
+      if (sim.gm[0]) drawOrbit(i, 0, colorOf(i), 1, true);
+    } else if (b.kind === 'moon') { if (sim.gm[b.parent]) drawOrbit(i, b.parent, on ? '#f2b84b' : '#8d94a5', on ? 1.6 : 1); }
+    else if (sim.gm[0]) drawOrbit(i, 0, on ? '#f2b84b' : b.color, on ? 1.7 : 1);
+  }
+
+  // bodies, farthest first
+  screen = [];
+  for (const b of sim.bodies) {
+    const i = b.id; if (!sim.state[i]) continue;
+    const p = project(sim.x[3*i], sim.x[3*i+1], sim.x[3*i+2]);
+    const r = Math.max(b.radius*scale, GIANT[b.name] || MINPX[b.kind]);
+    screen.push({ i, b, p, r });
+  }
+  const at = new Map(screen.map(s => [s.i, s]));
+  screen = screen.filter(s => {
+    if (s.p[0] < -s.r-60 || s.p[0] > W+s.r+60 || s.p[1] < -s.r-60 || s.p[1] > H+s.r+60) return false;
+    if (s.b.kind !== 'moon' || trails.has(s.i)) return true;
+    const o = at.get(s.b.parent);     // hide a moon that would be drawn on top of its planet
+    return !o || sim.orbit(s.i, s.b.parent).a*scale > o.r + 3;
+  }).sort((a,b) => a.p[2]-b.p[2]);
+  const sun = at.get(0);
+  for (const { i, b, p, r } of screen) {
+    if (sim.state[i] === 2) {
+      if (b.kind === 'moon' && trails.size && cam.R > 0.2) continue;
+      ctx.strokeStyle = '#9aa1b0'; ctx.setLineDash([3,3]); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(p[0],p[1],Math.min(r+2, 4000),0,7); ctx.stroke(); ctx.setLineDash([]);
+      continue;
+    }
+    if (i === 0) {
+      const g = ctx.createRadialGradient(p[0],p[1],r*0.6,p[0],p[1],r*4);
+      g.addColorStop(0,'rgba(255,200,90,.55)'); g.addColorStop(1,'rgba(255,170,60,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p[0],p[1],r*4,0,7); ctx.fill();
+      ctx.fillStyle = '#ffe3a0'; ctx.beginPath(); ctx.arc(p[0],p[1],r,0,7); ctx.fill(); continue;
+    }
+    if (b.name === 'Saturn') drawRings(p, r, b.pole, false);
+    ctx.fillStyle = colorOf(i); ctx.beginPath(); ctx.arc(p[0],p[1],r,0,7); ctx.fill();
+    if (r > 3 && sun && sim.gm[0]) {  // night side
+      const h = turn(sim.x[0]-sim.x[3*i], sim.x[1]-sim.x[3*i+1], sim.x[2]-sim.x[3*i+2]), l = len(h);
+      const g = ctx.createRadialGradient(p[0]+h[0]/l*r*0.9, p[1]+h[1]/l*r*0.9, r*0.3, p[0]+h[0]/l*r*0.6, p[1]+h[1]/l*r*0.6, r*1.7);
+      g.addColorStop(0,'rgba(5,7,12,0)'); g.addColorStop(1,'rgba(5,7,12,.88)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p[0],p[1],r+0.4,0,7); ctx.fill();
+    }
+    if (b.name === 'Saturn') drawRings(p, r, b.pole, true);
+  }
+
+  // labels, most important first, never on top of each other
+  ctx.font = '12px "Segoe UI", system-ui, sans-serif'; ctx.textBaseline = 'middle';
+  const rank = s => s.i === selected && sim.state[s.i] === 1 ? 0 : tracked.includes(s.i) ? 1 : s.b.kind === 'star' ? 2 : s.b.kind === 'planet' ? 3 : 4, boxes = [];
+  for (const s of [...screen].sort((a,b) => rank(a)-rank(b) || a.i-b.i)) {
+    if (sim.state[s.i] === 2 && s.i !== selected) continue;
+    const name = s.b.name + (sim.state[s.i] === 2 ? ' (removed)' : ''), w = ctx.measureText(name).width;
+    const x = s.p[0]+Math.min(s.r, 200)+6, y = s.p[1];
+    if (boxes.some(q => x < q[0]+q[2]+4 && x+w+4 > q[0] && Math.abs(y-q[1]) < 14)) continue;
+    boxes.push([x,y,w]);
+    ctx.fillStyle = s.i === selected ? '#f2b84b' : tracked.includes(s.i) ? colorOf(s.i) : s.b.kind === 'moon' || s.b.kind === 'asteroid' ? '#9aa1b0' : '#e9e6df';
+    ctx.fillText(name, x, y);
+    if (s.i === selected && sim.state[s.i] === 1) { ctx.strokeStyle = '#f2b84b'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(s.p[0],s.p[1],Math.min(s.r+4,4000),0,7); ctx.stroke(); }
+  }
+}
+
+/* ---- side panels ---- */
+function buildList() {
+  const el = $('list'), top = el.scrollTop; el.textContent = '';
+  const add = (b, moon) => {
+    const q = document.createElement('button'), dotEl = document.createElement('i');
+    dotEl.style.background = b.color; q.append(dotEl, b.name); q.dataset.id = b.id;
+    q.className = (moon ? 'moon ' : '') + (sim.state[b.id] !== 1 ? 'gone' : ''); q.title = 'Double-click to zoom in';
+    q.onclick = () => select(b.id); q.ondblclick = () => zoomTo(b.id); el.append(q);
+  };
+  const head = t => { const h = document.createElement('h2'); h.textContent = t; el.append(h); };
+  const main = sim.bodies.filter(b => b.kind !== 'moon');
+  for (const b of main.filter(b => b.id === 0 || PLANETS.some(p => p[0] === b.name))) { add(b); sim.bodies.filter(m => m.parent === b.id && m.kind === 'moon').forEach(m => add(m, true)); }
+  head('Asteroid belt'); main.filter(b => ASTEROIDS.some(a => a[0] === b.name && a[3])).forEach(b => add(b));
+  head('Jupiter Trojan'); main.filter(b => b.name === 'Hektor').forEach(b => add(b));
+  el.scrollTop = top; markList();
+}
+function markList() { document.querySelectorAll('#list button').forEach(q => { const on = +q.dataset.id === selected; q.classList.toggle('sel', on); q.setAttribute('aria-pressed', on); }); }
+
+let live = [];           // [element, function returning a string or a fate]
+function select(i) {
+  selected = i; markList(); live = [];
+  const el = $('info'); el.textContent = '';
+  const make = (tag, text, to = el) => { const e = document.createElement(tag); if (text) e.textContent = text; to.append(e); return e; };
+  if (i >= 0) {
+    const b = sim.bodies[i], here = sim.state[i] === 1, kids = here ? sim.children(i) : [];
+    make('h1', b.name);
+    make('p', b.kind[0].toUpperCase() + b.kind.slice(1) + (b.kind === 'moon' ? ' of ' + sim.bodies[b.parent].name : ''));
+    if (here) {
+      const dl = make('dl'), fact = (k, f) => { make('dt', k, dl); const d = make('dd', '', dl); live.push([d, f]); };
+      const m = sim.gm[i]/(398600.44*GMU);
+      fact('Mass', () => m > 0.0001 ? `${m >= 100 ? fmt(m,0) : m.toPrecision(3)} × Earth` : 'under 0.0001 × Earth');
+      fact('Diameter', () => fmt(b.radius*2*AU, 0) + ' km');
+      if (i) {
+        fact('From the Sun', () => len(helio(i)).toFixed(2) + ' AU');
+        fact('Speed past the Sun', () => (len(sim.rel(i,0,sim.v))*KMS).toFixed(1) + ' km/s');
+        fact('Now', () => sim.fate(i).text);
+        if (b.kind === 'moon' && !trails.has(i)) fact('Speed around ' + sim.bodies[b.parent].name, () => (len(sim.rel(i,b.parent,sim.v))*KMS).toFixed(1) + ' km/s');
+      }
+    }
+    const acts = make('div', '', el); acts.className = 'acts';
+    const rm = make('button', here ? 'Remove ' + b.name : sim.state[i] === 2 ? 'Removed' : 'Destroyed', acts); rm.className = 'remove'; rm.disabled = !here; rm.onclick = () => removeBody(i);
+    if (sim.state[i]) make('button', 'Zoom in', acts).onclick = () => zoomTo(i);
+    if (kids.length) {
+      make('h3', 'If you remove it right now');
+      if (i) make('p', 'This changes as the moons go round, so timing matters.');
+      rows(kids, k => sim.fate(k, i));
+    } else if (here) make('p', 'Nothing orbits it. Removing it only takes away its pull on the others.').style.marginTop = '12px';
+  } else { make('h1', 'Nothing selected'); make('p', 'Click an object in the view or in the list.'); }
+  if (tracked.length) { make('h3', 'What happened to the rest'); rows(tracked, k => sim.fate(k)); }
+  const lg = make('div'); lg.id = 'log'; shownLog = -1; refresh();
+  function rows(ids, f) {
+    for (const k of ids) { const r = make('div'); r.className = 'row'; const n = make('span', sim.bodies[k].name, r); if (tracked.includes(k)) n.style.color = colorOf(k); live.push([make('span', '', r), () => f(k)]); }
+  }
+}
+let shownLog = -1;
+function refresh() {
+  for (const [e, f] of live) {
+    const v = f(), t = typeof v === 'string' ? v : v.text;
+    if (e.textContent !== t) e.textContent = t;
+    if (typeof v !== 'string' && e.className !== v.type) e.className = v.type;
+  }
+  $('date').textContent = dateOf(sim.jd);
+  $('slow').textContent = playing && behind > 0.25 ? 'limited by your CPU' : '';
+  if (shownLog !== log.length && $('log')) { shownLog = log.length; $('log').textContent = ''; for (const l of log.slice(0,8)) { const d = document.createElement('div'); d.textContent = `${dateOf(l.jd)}: ${l.text}`; $('log').append(d); } }
+}
+
+/* ---- main loop ---- */
+function record() {      // travelled path of released bodies, relative to the Sun
+  for (const [i, t] of trails) {
+    if (sim.state[i] !== 1) continue;
+    const p = helio(i), l = t[t.length-1], o = t[0], away = Math.hypot(p[0]-o[0],p[1]-o[1],p[2]-o[2]);
+    if (Math.hypot(p[0]-l[0],p[1]-l[1],p[2]-l[2]) > Math.min(0.03*away, 0.04*len(p)) + 1e-5) { t.push(p); if (t.length > 1200) t.splice(1, 1); }
+  }
+}
+function handleEvents() {
+  const ev = sim.events.splice(0);
+  for (const e of ev) log.unshift({ jd: e.jd, text: `${sim.bodies[e.body].name} hit ${e.into ? '' : 'the '}${sim.bodies[e.into].name}` });
+  for (const i of tracked) if (sim.state[i] === 1 && len(helio(i)) > 100 && sim.fate(i).type === 'esc' && !log.some(l => l.far === i))
+    log.unshift({ jd: sim.jd, far: i, text: `${sim.bodies[i].name} passed 100 AU on its way out` });
+  if (ev.length) {
+    if (cam.focus && !sim.state[cam.focus]) follow(0);
+    buildList(); select(selected);
+  }
+}
+let last = 0, lastText = 0;
+function frame(now) {
+  const camDt = Math.min(0.3, (now - last)/1000 || 0), dt = Math.min(0.05, camDt); last = now;
+  if (playing) {
+    debt += dt*speed;
+    const wanted = debt, h = Math.min(sim.maxStep, speed/240), stop = performance.now() + 11;
+    let guard = 0;
+    while (debt >= h && (guard++ & 7 || performance.now() < stop)) { debt -= sim.step(h); if (trails.size) record(); }
+    behind = behind*0.95 + 0.05*(debt >= h ? debt/wanted : 0);
+    if (debt >= h) debt = 0;
+  }
+  if (now - lastText > 150) { handleEvents(); refresh(); lastText = now; }
+  updateCamera(camDt); draw(); requestAnimationFrame(frame);
+}
+
+/* ---- input ---- */
+function resize() { W = innerWidth; H = innerHeight; dpr = Math.min(2, devicePixelRatio || 1); canvas.width = W*dpr; canvas.height = H*dpr; }
+addEventListener('resize', resize); resize();
+const pointers = new Map(); let moved = 0, pinch = 0;
+const zoomBy = f => { if (aftermath) freeCamera(); cam.targetR = null; cam.R = Math.max(2e-6, Math.min(400, cam.R*f)); };
+canvas.onpointerdown = e => { canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, [e.clientX, e.clientY]); if (pointers.size === 1) moved = 0; pinch = 0; canvas.classList.add('drag'); };
+canvas.onpointermove = e => {
+  const p = pointers.get(e.pointerId); if (!p) return;
+  const dx = e.clientX-p[0], dy = e.clientY-p[1]; moved += Math.abs(dx)+Math.abs(dy); pointers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (pointers.size === 2) { const [a,b] = [...pointers.values()], d = Math.hypot(a[0]-b[0], a[1]-b[1]); if (pinch) zoomBy(pinch/d); pinch = d; return; }
+  if (moved < 5) return;
+  if (e.shiftKey || e.buttons & 2) {      // pan in the screen plane
+    freeCamera(); const a = -dx/scale, b = dy/scale;
+    cam.off[0] += a*cy + b*sp*sy; cam.off[1] += -a*sy + b*sp*cy; cam.off[2] += b*cp;
+  } else { cam.yaw += dx*0.006; cam.pitch = Math.max(0, Math.min(Math.PI/2, cam.pitch + dy*0.006)); }
+};
+function pick(e) {
+  let best = -1, bd = 1e9;
+  for (const s of screen) { const d = Math.max(0, Math.hypot(e.clientX-s.p[0], e.clientY-s.p[1]) - s.r); if (d < 14 && d < bd - 0.01) { bd = d; best = s.i; } }
+  return best;
+}
+canvas.onpointerup = canvas.onpointercancel = e => {
+  const tap = e.type === 'pointerup' && pointers.size === 1 && moved < 5 && e.button === 0;
+  pointers.delete(e.pointerId); pinch = 0; if (!pointers.size) canvas.classList.remove('drag');
+  if (tap) { const i = pick(e); if (i >= 0) select(i); }
+};
+canvas.ondblclick = e => { const i = pick(e); if (i >= 0) zoomTo(i); };
+canvas.oncontextmenu = e => e.preventDefault();
+canvas.addEventListener('wheel', e => { e.preventDefault(); zoomBy(Math.exp(Math.max(-120, Math.min(120, e.deltaY))*0.0016)); }, { passive: false });
+$('speed').oninput = e => { if (aftermath) aftermath.ramp = false; setSpeed(S_MIN*Math.pow(S_MAX/S_MIN, +e.target.value)); };
+$('play').onclick = () => setPlaying(!playing);
+$('undo').onclick = undo; $('reset').onclick = reset;
+$('overview').onclick = () => { follow(0); cam.targetR = 34; };
+$('toggle').onclick = e => e.target.setAttribute('aria-expanded', $('list').classList.toggle('open'));
+addEventListener('keydown', e => {
+  if (e.key === ' ' && !/BUTTON|INPUT/.test(document.activeElement.tagName)) { e.preventDefault(); setPlaying(!playing); }
+  if (e.key === 'Delete' && selected >= 0) removeBody(selected);
+  if (e.key === 'z' && (e.ctrlKey || e.metaKey)) undo();
+});
+if (W <= 820) $('limits').open = false;      // keep the view clear on small screens
+reset(); requestAnimationFrame(frame);
+</script>
+</body>
+</html>
